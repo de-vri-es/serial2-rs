@@ -1,4 +1,4 @@
-# Unreleased
+# Version 0.2.40 - 2026-12-10
 - [change][minor] Allow configuring a `SerialPort` through a shared reference.
 
 # Version 0.2.39 - 2026-10-26
