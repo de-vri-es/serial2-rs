@@ -51,7 +51,7 @@ impl SerialPort {
 	/// # }
 	/// ```
 	pub fn open(name: impl AsRef<Path>, settings: impl IntoSettings) -> std::io::Result<Self> {
-		let mut serial_port = Self {
+		let serial_port = Self {
 			inner: sys::SerialPort::open(name.as_ref())?,
 		};
 		let mut port_settings = serial_port.get_configuration()?;
@@ -66,8 +66,8 @@ impl SerialPort {
 	pub fn pair() -> std::io::Result<(Self, Self)> {
 		#[cfg(unix)] {
 			let (pty_a, pty_b) = sys::SerialPort::pair()?;
-			let mut pty_a = Self { inner: pty_a };
-			let mut pty_b = Self { inner: pty_b };
+			let pty_a = Self { inner: pty_a };
+			let pty_b = Self { inner: pty_b };
 			{
 				let mut settings = pty_a.get_configuration()?;
 				settings.set_raw();
@@ -119,7 +119,11 @@ impl SerialPort {
 	}
 
 	/// Configure (or reconfigure) the serial port.
-	pub fn set_configuration(&mut self, settings: &Settings) -> std::io::Result<()> {
+	///
+	/// Note that this function takes a `&self`,
+	/// which means you can change the settings while a read or write is in progress.
+	/// Although this is safe, the result on the data transmission and reception in such a scenario is platform defined.
+	pub fn set_configuration(&self, settings: &Settings) -> std::io::Result<()> {
 		self.inner.set_configuration(&settings.inner)
 	}
 

@@ -78,7 +78,7 @@ cfg_if! {
 				}
 			}
 
-			fn set_on_file(&self, file: &mut std::fs::File) -> std::io::Result<()> {
+			fn set_on_file(&self, file: &std::fs::File) -> std::io::Result<()> {
 				unsafe {
 					check(libc::ioctl(file.as_raw_fd(), libc::TCSETSW2 as _, &self.termios))?;
 				}
@@ -108,7 +108,7 @@ cfg_if! {
 				}
 			}
 
-			fn set_on_file(&self, file: &mut std::fs::File) -> std::io::Result<()> {
+			fn set_on_file(&self, file: &std::fs::File) -> std::io::Result<()> {
 				#[cfg(target_os = "aix")]
 				if self.rts_cts {
 					return Err(std::io::Error::new(std::io::ErrorKind::Other, "RTS/CTS flow control is not supported on AIX"));
@@ -196,7 +196,7 @@ impl SerialPort {
 		Settings::get_from_file(&self.file)
 	}
 
-	pub fn set_configuration(&mut self, settings: &Settings) -> std::io::Result<()> {
+	pub fn set_configuration(&self, settings: &Settings) -> std::io::Result<()> {
 		// On iOS and macOS we set the baud rate with the IOSSIOSPEED ioctl.
 		// But we also need to ensure the `set_on_file()` doesn't fail.
 		// So fill in a safe speed in the termios struct which we will override shortly after.
@@ -211,7 +211,7 @@ impl SerialPort {
 			}
 		}
 
-		apply_settings.set_on_file(&mut self.file)?;
+		apply_settings.set_on_file(&self.file)?;
 
 		// On iOS and macOS, override the speed with the IOSSIOSPEED ioctl.
 		#[cfg(any(target_os = "ios", target_os = "macos"))]
