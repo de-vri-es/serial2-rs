@@ -130,7 +130,7 @@ impl SerialPort {
 		}
 	}
 
-	pub fn set_configuration(&mut self, settings: &Settings) -> std::io::Result<()> {
+	pub fn set_configuration(&self, settings: &Settings) -> std::io::Result<()> {
 		unsafe {
 			let settings = settings.clone();
 			check_bool(SetCommState(self.file.as_raw_handle(), &settings.dcb))

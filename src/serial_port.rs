@@ -13,29 +13,6 @@ pub struct SerialPort {
 }
 
 impl SerialPort {
-	/// Close the serial port handle.
-	///
-	/// This is equivalent to simply dropping the serial port object,
-	/// except that it reports errors from the OS.
-	///
-	/// This does not perform any explicit cleanup besides closing the file descriptor (or file handle, for Windows).
-	/// The OS may or may not perform extra cleanup when the last handle for a serial port is closed.
-	///
-	/// This function may or may not return errors from previous reads or writes that had not truly completed yet.
-	///
-	/// # Example
-	/// ```no_run
-	/// # fn example() -> std::io::Result<()> {
-	/// let serial_port = serial2::SerialPort::open("/dev/ttyUSB0", 115200)?;
-	/// // Use the connection, then release this handle and check for errors.
-	/// serial_port.close()?;
-	/// # Ok(())
-	/// # }
-	/// ```
-	pub fn close(self) -> std::io::Result<()> {
-		self.inner.close()
-	}
-
 	/// Open and configure a serial port by path or name.
 	///
 	/// On Unix systems, the `name` parameter must be a path to a TTY device.
@@ -74,7 +51,7 @@ impl SerialPort {
 	/// # }
 	/// ```
 	pub fn open(name: impl AsRef<Path>, settings: impl IntoSettings) -> std::io::Result<Self> {
-		let mut serial_port = Self {
+		let serial_port = Self {
 			inner: sys::SerialPort::open(name.as_ref())?,
 		};
 		let mut port_settings = serial_port.get_configuration()?;
@@ -89,8 +66,8 @@ impl SerialPort {
 	pub fn pair() -> std::io::Result<(Self, Self)> {
 		#[cfg(unix)] {
 			let (pty_a, pty_b) = sys::SerialPort::pair()?;
-			let mut pty_a = Self { inner: pty_a };
-			let mut pty_b = Self { inner: pty_b };
+			let pty_a = Self { inner: pty_a };
+			let pty_b = Self { inner: pty_b };
 			{
 				let mut settings = pty_a.get_configuration()?;
 				settings.set_raw();
@@ -109,6 +86,30 @@ impl SerialPort {
 		}
 	}
 
+	/// Close the serial port handle.
+	///
+	/// This is equivalent to simply dropping the serial port object,
+	/// except that it reports errors from the OS.
+	///
+	/// This does not perform any explicit cleanup besides closing the file descriptor (or file handle, for Windows).
+	/// The OS may or may not perform extra cleanup when the last handle for a serial port is closed.
+	///
+	/// This function may or may not return errors from previous reads or writes that had not truly completed yet.
+	///
+	/// # Example
+	/// ```no_run
+	/// # fn example() -> std::io::Result<()> {
+	/// let serial_port = serial2::SerialPort::open("/dev/ttyUSB0", 115200)?;
+	/// // ...
+	/// serial_port.close()?;
+	/// # Ok(())
+	/// # }
+	/// ```
+	pub fn close(self) -> std::io::Result<()> {
+		self.inner.close()
+	}
+
+
 	/// Get a list of available serial ports.
 	///
 	/// Not currently supported on all platforms.
@@ -118,7 +119,11 @@ impl SerialPort {
 	}
 
 	/// Configure (or reconfigure) the serial port.
-	pub fn set_configuration(&mut self, settings: &Settings) -> std::io::Result<()> {
+	///
+	/// Note that this function takes a `&self`,
+	/// which means you can change the settings while a read or write is in progress.
+	/// Although this is safe, the result on the data transmission and reception in such a scenario is platform defined.
+	pub fn set_configuration(&self, settings: &Settings) -> std::io::Result<()> {
 		self.inner.set_configuration(&settings.inner)
 	}
 
