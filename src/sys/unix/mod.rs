@@ -214,8 +214,18 @@ impl SerialPort {
 		apply_settings.set_on_file(&self.file)?;
 
 		// On iOS and macOS, override the speed with the IOSSIOSPEED ioctl.
+		//
+		// Pseudo-terminals (socat pairs, serial emulators) and drivers without custom-speed
+		// support reject the ioctl with ENOTTY/ENOTSUP.
+		// For a standard rate that termios can express, apply the speed with `tcsetattr` instead;
+		// any other failure (or a non-standard rate) is still returned unchanged.
 		#[cfg(any(target_os = "ios", target_os = "macos"))]
-		ioctl_iossiospeed(self.file.as_raw_fd(), settings.termios.c_ospeed)?;
+		if let Err(error) = ioctl_iossiospeed(self.file.as_raw_fd(), settings.termios.c_ospeed) {
+			if !can_fall_back_to_termios_speed(&error, settings.termios.c_ispeed, settings.termios.c_ospeed) {
+				return Err(error);
+			}
+			settings.set_on_file(&self.file)?;
+		}
 
 		let applied_settings = self.get_configuration()?;
 		if !applied_settings.matches_requested(settings) {
