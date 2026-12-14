@@ -1,3 +1,6 @@
+# Unreleased
+- [fix][minor] Only use the `IOSSIOSPEED` ioctl on Apple platforms for non-standard baud rates, so standard baud rates also work on devices that do not support it.
+
 # Version 0.2.40 - 2026-12-10
 - [change][minor] Allow configuring a `SerialPort` through a shared reference.
 

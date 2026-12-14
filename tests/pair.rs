@@ -16,3 +16,13 @@ fn open_pair() {
 	assert!(let Ok(()) = a.read_exact(&mut buffer));
 	assert!(&buffer == b"Goodbye!");
 }
+
+#[test]
+fn configure_pair_with_standard_baud_rate() {
+	assert!(let Ok((a, _b)) = SerialPort::pair());
+	assert!(let Ok(mut settings) = a.get_configuration());
+	assert!(let Ok(()) = settings.set_baud_rate(115200));
+	assert!(let Ok(()) = a.set_configuration(&settings));
+	assert!(let Ok(settings) = a.get_configuration());
+	assert!(let Ok(115200) = settings.get_baud_rate());
+}

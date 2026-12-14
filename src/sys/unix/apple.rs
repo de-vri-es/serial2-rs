@@ -31,8 +31,10 @@ pub fn ioctl_iossiospeed(fd: RawFd, baud_rate: libc::speed_t) -> Result<(), std:
 	}
 }
 
-/// The baud rates that plain termios (`cfsetspeed` / `tcsetattr`) can express on Apple platforms.
-const STANDARD_TERMIOS_SPEEDS: &[libc::speed_t] = &[
+/// The standard baud rates that can be set with `cfsetispeed` / `cfsetospeed` on Apple platforms.
+///
+/// On Apple platforms, the `B*` constants are equal to the baud rate they represent.
+const STANDARD_BAUD_RATES: &[libc::speed_t] = &[
 	libc::B50,
 	libc::B75,
 	libc::B110,
@@ -57,21 +59,24 @@ const STANDARD_TERMIOS_SPEEDS: &[libc::speed_t] = &[
 	libc::B230400,
 ];
 
-/// Decide whether a failed `IOSSIOSPEED` ioctl may fall back to setting the speed through termios.
+/// Check if we need the `IOSSIOSPEED` ioctl to apply the given input and output speed.
 ///
-/// Pseudo-terminals (for example a `socat` pty pair)
-/// and serial drivers without custom-speed support reject the ioctl with `ENOTTY`
-/// ("Inappropriate ioctl for device") or `ENOTSUP`/`EOPNOTSUPP`, even though `tcsetattr` works on them.
+/// If both speeds are standard baud rates (even if they are different),
+/// they can be applied with a regular `tcsetattr` call and the ioctl is not needed.
+/// This also avoids the ioctl on devices that do not support it, such as pseudo terminals.
 ///
-/// The fallback is only taken when the requested input and output speeds are equal and a standard
-/// termios rate, so a non-standard rate is never silently dropped on a device that cannot apply it:
-/// the original error is returned instead. Every other error is returned unchanged as well.
-pub fn can_fall_back_to_termios_speed(error: &std::io::Error, input_speed: libc::speed_t, output_speed: libc::speed_t) -> bool {
-	let unsupported_ioctl = matches!(
-		error.raw_os_error(),
-		Some(libc::ENOTTY) | Some(libc::ENOTSUP) | Some(libc::EOPNOTSUPP)
-	);
-	unsupported_ioctl && input_speed == output_speed && STANDARD_TERMIOS_SPEEDS.contains(&output_speed)
+/// Otherwise, the speeds must be equal, since the `IOSSIOSPEED` ioctl sets both the input and output speed.
+pub fn needs_iossiospeed(input_speed: libc::speed_t, output_speed: libc::speed_t) -> std::io::Result<bool> {
+	if STANDARD_BAUD_RATES.contains(&input_speed) && STANDARD_BAUD_RATES.contains(&output_speed) {
+		Ok(false)
+	} else if input_speed != output_speed {
+		Err(std::io::Error::new(
+			std::io::ErrorKind::InvalidInput,
+			"input and output baud rate must be the same when using a non-standard baud rate",
+		))
+	} else {
+		Ok(true)
+	}
 }
 
 pub fn enumerate() -> std::io::Result<Vec<PathBuf>> {
@@ -102,39 +107,30 @@ fn is_tty_name(name: &[u8]) -> bool {
 
 #[cfg(test)]
 mod tests {
-	use super::can_fall_back_to_termios_speed;
+	use super::needs_iossiospeed;
+	use assert2::assert;
 
-	fn os_error(code: i32) -> std::io::Error {
-		std::io::Error::from_raw_os_error(code)
+	#[test]
+	fn standard_baud_rates_do_not_need_iossiospeed() {
+		assert!(let Ok(false) = needs_iossiospeed(9600, 9600));
+		assert!(let Ok(false) = needs_iossiospeed(115200, 115200));
+		assert!(let Ok(false) = needs_iossiospeed(230400, 230400));
+		assert!(let Ok(false) = needs_iossiospeed(9600, 115200));
 	}
 
 	#[test]
-	fn falls_back_for_unsupported_ioctl_at_standard_rates() {
-		for code in [libc::ENOTTY, libc::ENOTSUP, libc::EOPNOTSUPP] {
-			assert!(can_fall_back_to_termios_speed(&os_error(code), 9600, 9600));
-			assert!(can_fall_back_to_termios_speed(&os_error(code), 115200, 115200));
-			assert!(can_fall_back_to_termios_speed(&os_error(code), 230400, 230400));
-		}
+	fn same_non_standard_baud_rates_need_iossiospeed() {
+		assert!(let Ok(true) = needs_iossiospeed(250000, 250000));
+		assert!(let Ok(true) = needs_iossiospeed(1_000_000, 1_000_000));
 	}
 
 	#[test]
-	fn keeps_error_for_non_standard_rates() {
-		assert!(!can_fall_back_to_termios_speed(&os_error(libc::ENOTTY), 250000, 250000));
-		assert!(!can_fall_back_to_termios_speed(&os_error(libc::ENOTTY), 1_000_000, 1_000_000));
-		assert!(!can_fall_back_to_termios_speed(&os_error(libc::ENOTTY), 0, 0));
-	}
-
-	#[test]
-	fn keeps_error_for_split_speeds() {
-		assert!(!can_fall_back_to_termios_speed(&os_error(libc::ENOTTY), 9600, 115200));
-	}
-
-	#[test]
-	fn keeps_other_errors() {
-		for code in [libc::EINVAL, libc::EIO, libc::EBADF, libc::ENXIO] {
-			assert!(!can_fall_back_to_termios_speed(&os_error(code), 9600, 9600));
-		}
-		let no_os_code = std::io::Error::new(std::io::ErrorKind::Other, "boom");
-		assert!(!can_fall_back_to_termios_speed(&no_os_code, 9600, 9600));
+	fn different_non_standard_baud_rates_are_rejected() {
+		assert!(let Err(e) = needs_iossiospeed(250000, 500000));
+		assert!(e.kind() == std::io::ErrorKind::InvalidInput);
+		assert!(let Err(e) = needs_iossiospeed(9600, 250000));
+		assert!(e.kind() == std::io::ErrorKind::InvalidInput);
+		assert!(let Err(e) = needs_iossiospeed(250000, 9600));
+		assert!(e.kind() == std::io::ErrorKind::InvalidInput);
 	}
 }
