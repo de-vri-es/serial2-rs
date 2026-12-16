@@ -201,7 +201,7 @@ dependencies = [
 
 [[package]]
 name = "serial2"
-version = "0.2.40"
+version = "0.2.41"
 dependencies = [
  "assert2",
  "cfg-if",
