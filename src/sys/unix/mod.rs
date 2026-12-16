@@ -197,25 +197,25 @@ impl SerialPort {
 	}
 
 	pub fn set_configuration(&self, settings: &Settings) -> std::io::Result<()> {
-		// On iOS and macOS we set the baud rate with the IOSSIOSPEED ioctl.
-		// But we also need to ensure the `set_on_file()` doesn't fail.
-		// So fill in a safe speed in the termios struct which we will override shortly after.
 		cfg_if! {
 			if #[cfg(any(target_os = "ios", target_os = "macos"))] {
-				let mut apply_settings = settings.clone();
-				apply_settings.termios.c_ispeed = 9600;
-				apply_settings.termios.c_ospeed = 9600;
-				let apply_settings = &apply_settings;
+				// On iOS and macOS, standard baud rates can be set with the termios struct directly.
+				// Non-standard baud rates must be set with the IOSSIOSPEED ioctl.
+				// But we also need to ensure the `set_on_file()` doesn't fail.
+				// So fill in a safe speed in the termios struct which we will override shortly after.
+				if needs_iossiospeed(settings.termios.c_ispeed, settings.termios.c_ospeed)? {
+					let mut apply_settings = settings.clone();
+					apply_settings.termios.c_ispeed = 9600;
+					apply_settings.termios.c_ospeed = 9600;
+					apply_settings.set_on_file(&self.file)?;
+					ioctl_iossiospeed(self.file.as_raw_fd(), settings.termios.c_ospeed)?;
+				} else {
+					settings.set_on_file(&self.file)?;
+				}
 			} else {
-				let apply_settings = settings;
+				settings.set_on_file(&self.file)?;
 			}
 		}
-
-		apply_settings.set_on_file(&self.file)?;
-
-		// On iOS and macOS, override the speed with the IOSSIOSPEED ioctl.
-		#[cfg(any(target_os = "ios", target_os = "macos"))]
-		ioctl_iossiospeed(self.file.as_raw_fd(), settings.termios.c_ospeed)?;
 
 		let applied_settings = self.get_configuration()?;
 		if !applied_settings.matches_requested(settings) {
