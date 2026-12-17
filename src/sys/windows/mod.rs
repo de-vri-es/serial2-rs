@@ -51,7 +51,7 @@ use windows_sys::Win32::System::Registry::RegQueryInfoKeyA;
 use windows_sys::Win32::System::Threading::CreateEventA;
 use windows_sys::Win32::System::WindowsProgramming::DTR_CONTROL_DISABLE;
 use windows_sys::Win32::System::WindowsProgramming::RTS_CONTROL_DISABLE;
-use windows_sys::Win32::System::WindowsProgramming::RTS_CONTROL_TOGGLE;
+use windows_sys::Win32::System::WindowsProgramming::RTS_CONTROL_HANDSHAKE;
 use windows_sys::core::BOOL;
 use windows_sys::core::PCSTR;
 
@@ -553,7 +553,7 @@ impl Settings {
 				self.dcb.set_fDtrControl(DTR_CONTROL_DISABLE);
 				self.dcb.set_fDsrSensitivity(false);
 				self.dcb.set_fOutxDsrFlow(false);
-				self.dcb.set_fRtsControl(RTS_CONTROL_TOGGLE);
+				self.dcb.set_fRtsControl(RTS_CONTROL_HANDSHAKE);
 				self.dcb.set_fOutxCtsFlow(true);
 			},
 		}
@@ -573,7 +573,7 @@ impl Settings {
 			(true, true, false, false, DTR_CONTROL_DISABLE, RTS_CONTROL_DISABLE) => {
 				Ok(crate::FlowControl::XonXoff)
 			},
-			(false, false, true, false, DTR_CONTROL_DISABLE, RTS_CONTROL_TOGGLE) => {
+			(false, false, true, false, DTR_CONTROL_DISABLE, RTS_CONTROL_HANDSHAKE) => {
 				Ok(crate::FlowControl::RtsCts)
 			},
 			_ => Err(other_error("unsupported flow control configuration")),
