@@ -497,10 +497,14 @@ impl Settings {
 	///
 	/// You can use this function to access Windows specific features of the serial port.
 	/// Your code will not be cross-platform anymore if you use this.
+	///
+	/// After calling this function, [`SerialPort::set_configuration()`][crate::SerialPort::set_configuration]
+	/// sets the DTR and RTS lines according to `fDtrControl` and `fRtsControl`, instead of preserving their state.
 	#[cfg(any(feature = "doc", all(windows, feature = "windows")))]
 	#[cfg_attr(feature = "doc-cfg", doc(cfg(feature = "windows")))]
 	pub fn as_raw_dbc_mut(&mut self) -> &mut crate::os::windows::DCB {
 		#[cfg(windows)] {
+			self.inner.preserve_lines = false;
 			&mut self.inner.dcb
 		}
 		#[cfg(not(windows))] {

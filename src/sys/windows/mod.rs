@@ -30,6 +30,7 @@ use windows_sys::Win32::Devices::Communication::SetCommBreak;
 use windows_sys::Win32::Devices::Communication::SetCommState;
 use windows_sys::Win32::Devices::Communication::SetCommTimeouts;
 use windows_sys::Win32::Devices::Communication::TWOSTOPBITS;
+use windows_sys::Win32::Devices::SerialCommunication::IOCTL_SERIAL_GET_DTRRTS;
 use windows_sys::Win32::Foundation::CloseHandle;
 use windows_sys::Win32::Foundation::ERROR_IO_PENDING;
 use windows_sys::Win32::Foundation::ERROR_NO_MORE_ITEMS;
@@ -37,6 +38,7 @@ use windows_sys::Win32::Storage::FileSystem::FILE_FLAG_OVERLAPPED;
 use windows_sys::Win32::Storage::FileSystem::FlushFileBuffers;
 use windows_sys::Win32::Storage::FileSystem::ReadFile;
 use windows_sys::Win32::Storage::FileSystem::WriteFile;
+use windows_sys::Win32::System::IO::DeviceIoControl;
 use windows_sys::Win32::System::IO::GetOverlappedResult;
 use windows_sys::Win32::System::IO::OVERLAPPED;
 use windows_sys::Win32::System::Registry::HKEY;
@@ -50,10 +52,17 @@ use windows_sys::Win32::System::Registry::RegOpenKeyExA;
 use windows_sys::Win32::System::Registry::RegQueryInfoKeyA;
 use windows_sys::Win32::System::Threading::CreateEventA;
 use windows_sys::Win32::System::WindowsProgramming::DTR_CONTROL_DISABLE;
+use windows_sys::Win32::System::WindowsProgramming::DTR_CONTROL_ENABLE;
 use windows_sys::Win32::System::WindowsProgramming::RTS_CONTROL_DISABLE;
+use windows_sys::Win32::System::WindowsProgramming::RTS_CONTROL_ENABLE;
 use windows_sys::Win32::System::WindowsProgramming::RTS_CONTROL_HANDSHAKE;
 use windows_sys::core::BOOL;
 use windows_sys::core::PCSTR;
+
+// Flags reported by `IOCTL_SERIAL_GET_DTRRTS`.
+// They are defined in `ntddser.h` from the Windows SDK, but not in `windows-sys`.
+const SERIAL_DTR_STATE: u32 = 0x01;
+const SERIAL_RTS_STATE: u32 = 0x02;
 
 pub struct SerialPort {
 	pub file: std::fs::File,
@@ -70,6 +79,9 @@ impl std::fmt::Debug for SerialPort {
 #[derive(Clone)]
 pub struct Settings {
 	pub dcb: DCB,
+
+	/// If true, preserve the state of the DTR and RTS lines when applying the settings.
+	pub preserve_lines: bool,
 }
 
 impl SerialPort {
@@ -126,15 +138,23 @@ impl SerialPort {
 		unsafe {
 			let mut dcb: DCB = std::mem::zeroed();
 			check_bool(GetCommState(self.file.as_raw_handle(), &mut dcb))?;
-			Ok(Settings { dcb })
+			Ok(Settings {
+				dcb,
+				preserve_lines: true,
+			})
 		}
 	}
 
 	pub fn set_configuration(&self, settings: &Settings) -> std::io::Result<()> {
-		unsafe {
-			let settings = settings.clone();
-			check_bool(SetCommState(self.file.as_raw_handle(), &settings.dcb))
+		let mut settings = settings.clone();
+		// `SetCommState()` also sets the DTR and RTS lines, so make it set them to their current state.
+		// If the driver can not report the current state, apply the settings unmodified.
+		if settings.preserve_lines {
+			if let Ok((dtr, rts)) = read_dtr_rts(&self.file) {
+				settings.set_dtr_rts(dtr, rts);
+			}
 		}
+		unsafe { check_bool(SetCommState(self.file.as_raw_handle(), &settings.dcb)) }
 	}
 
 	pub fn set_read_timeout(&mut self, timeout: Duration) -> std::io::Result<()> {
@@ -420,6 +440,38 @@ fn read_pin(file: &std::fs::File, pin: u32) -> std::io::Result<bool> {
 	}
 }
 
+/// Read the current state of the DTR and RTS lines, in that order.
+fn read_dtr_rts(file: &std::fs::File) -> std::io::Result<(bool, bool)> {
+	unsafe {
+		let event = Event::create(false, false)?;
+		let mut state: u32 = 0;
+		let mut read = 0;
+		let mut overlapped: OVERLAPPED = std::mem::zeroed();
+		overlapped.hEvent = event.as_raw_handle();
+		let ret = check_bool(DeviceIoControl(
+			file.as_raw_handle(),
+			IOCTL_SERIAL_GET_DTRRTS,
+			std::ptr::null(),
+			0,
+			(&mut state as *mut u32).cast(),
+			std::mem::size_of::<u32>() as u32,
+			&mut read,
+			&mut overlapped,
+		));
+		let read = match ret {
+			Ok(()) => read as usize,
+			Err(ref e) if e.raw_os_error() == Some(ERROR_IO_PENDING as i32) => {
+				wait_async_transfer(file, &mut overlapped)?
+			},
+			Err(e) => return Err(e),
+		};
+		if read != std::mem::size_of::<u32>() {
+			return Err(other_error("unexpected response size for IOCTL_SERIAL_GET_DTRRTS"));
+		}
+		Ok((state & SERIAL_DTR_STATE != 0, state & SERIAL_RTS_STATE != 0))
+	}
+}
+
 /// Check the return value of a syscall for errors.
 fn check_bool(ret: BOOL) -> std::io::Result<()> {
 	if ret == 0 {
@@ -559,6 +611,18 @@ impl Settings {
 		}
 	}
 
+	/// Set the state of the DTR and RTS lines, except for lines that are controlled by flow control.
+	fn set_dtr_rts(&mut self, dtr: bool, rts: bool) {
+		if matches!(self.dcb.fDtrControl(), DTR_CONTROL_DISABLE | DTR_CONTROL_ENABLE) {
+			self.dcb
+				.set_fDtrControl(if dtr { DTR_CONTROL_ENABLE } else { DTR_CONTROL_DISABLE });
+		}
+		if matches!(self.dcb.fRtsControl(), RTS_CONTROL_DISABLE | RTS_CONTROL_ENABLE) {
+			self.dcb
+				.set_fRtsControl(if rts { RTS_CONTROL_ENABLE } else { RTS_CONTROL_DISABLE });
+		}
+	}
+
 	#[rustfmt::skip]
 	pub fn get_flow_control(&self) -> std::io::Result<crate::FlowControl> {
 		let in_x = self.dcb.fInX();
@@ -567,13 +631,13 @@ impl Settings {
 		let out_dsr = self.dcb.fOutxDsrFlow();
 
 		match (in_x, out_x, out_cts, out_dsr, self.dcb.fDtrControl(), self.dcb.fRtsControl()) {
-			(false, false, false, false, DTR_CONTROL_DISABLE, RTS_CONTROL_DISABLE) => {
+			(false, false, false, false, DTR_CONTROL_DISABLE | DTR_CONTROL_ENABLE, RTS_CONTROL_DISABLE | RTS_CONTROL_ENABLE) => {
 				Ok(crate::FlowControl::None)
 			},
-			(true, true, false, false, DTR_CONTROL_DISABLE, RTS_CONTROL_DISABLE) => {
+			(true, true, false, false, DTR_CONTROL_DISABLE | DTR_CONTROL_ENABLE, RTS_CONTROL_DISABLE | RTS_CONTROL_ENABLE) => {
 				Ok(crate::FlowControl::XonXoff)
 			},
-			(false, false, true, false, DTR_CONTROL_DISABLE, RTS_CONTROL_HANDSHAKE) => {
+			(false, false, true, false, DTR_CONTROL_DISABLE | DTR_CONTROL_ENABLE, RTS_CONTROL_HANDSHAKE) => {
 				Ok(crate::FlowControl::RtsCts)
 			},
 			_ => Err(other_error("unsupported flow control configuration")),

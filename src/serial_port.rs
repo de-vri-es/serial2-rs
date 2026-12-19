@@ -56,6 +56,12 @@ impl SerialPort {
 		};
 		let mut port_settings = serial_port.get_configuration()?;
 		settings.apply_to_settings(&mut port_settings)?;
+		// On Windows, `set_configuration()` preserves the state of the DTR and RTS lines.
+		// When opening the port, they should be set according to the settings instead.
+		#[cfg(windows)]
+		{
+			port_settings.inner.preserve_lines = false;
+		}
 		serial_port.set_configuration(&port_settings)?;
 		Ok(serial_port)
 	}
@@ -123,6 +129,10 @@ impl SerialPort {
 	/// Note that this function takes a `&self`,
 	/// which means you can change the settings while a read or write is in progress.
 	/// Although this is safe, the result on the data transmission and reception in such a scenario is platform defined.
+	///
+	/// This function does not change the state of the DTR and RTS lines, unless they are controlled by the configured flow control.
+	/// On Windows, this requires a driver that can report the current state of the lines.
+	/// With a driver that can not, the lines may be set low.
 	pub fn set_configuration(&self, settings: &Settings) -> std::io::Result<()> {
 		self.inner.set_configuration(&settings.inner)
 	}
